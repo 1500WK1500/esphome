@@ -30,6 +30,12 @@
 #define MBEDTLS_AES_ALT
 #include <aes_alt.h>
 
+#include "esphome/core/component.h"
+#include "esphome/core/log.h"
+#include "esp_bt.h"
+#include "esp_bt_main.h"
+#include "esp_gap_ble_api.h"
+
 // bt_trace.h
 #undef TAG
 
@@ -247,26 +253,64 @@ void ESP32BLETracker::start_scan_(bool first) {
 #ifdef USE_ESP32_BLE_DEVICE
   this->already_discovered_.clear();
 #endif
-  this->scan_params_.scan_type = this->scan_active_ ? BLE_SCAN_TYPE_ACTIVE : BLE_SCAN_TYPE_PASSIVE;
-  this->scan_params_.own_addr_type = BLE_ADDR_TYPE_PUBLIC;
-  this->scan_params_.scan_filter_policy = BLE_SCAN_FILTER_ALLOW_ALL;
-  this->scan_params_.scan_interval = this->scan_interval_;
-  this->scan_params_.scan_window = this->scan_window_;
+  // this->scan_params_.scan_type = this->scan_active_ ? BLE_SCAN_TYPE_ACTIVE : BLE_SCAN_TYPE_PASSIVE;
+  // this->scan_params_.own_addr_type = BLE_ADDR_TYPE_PUBLIC;
+  // this->scan_params_.scan_filter_policy = BLE_SCAN_FILTER_ALLOW_ALL;
+  // this->scan_params_.scan_interval = this->scan_interval_;
+  // this->scan_params_.scan_window = this->scan_window_;
 
-  // Start timeout monitoring in loop() instead of using scheduler
-  // This prevents false reboots when the loop is blocked
+  // // Start timeout monitoring in loop() instead of using scheduler
+  // // This prevents false reboots when the loop is blocked
+  // this->scan_start_time_ = App.get_loop_component_start_time();
+  // this->scan_timeout_ms_ = this->scan_duration_ * 2000;
+  // this->scan_timeout_state_ = ScanTimeoutState::MONITORING;
+
+  // esp_err_t err = esp_ble_gap_set_scan_params(&this->scan_params_);
+  // if (err != ESP_OK) {
+  //   ESP_LOGE(TAG, "esp_ble_gap_set_scan_params failed: %d", err);
+  //   return;
+  // }
+  // err = esp_ble_gap_start_scanning(this->scan_duration_);
+  // if (err != ESP_OK) {
+  //   ESP_LOGE(TAG, "esp_ble_gap_start_scanning failed: %d", err);
+  //   return;
+  // }
+
+  // 1. Define Extended Scan Parameters
+  esp_ble_ext_scan_params_t ext_scan_params;
+  ext_scan_params.own_addr_type = BLE_ADDR_TYPE_PUBLIC;
+  ext_scan_params.filter_policy = BLE_SCAN_FILTER_ALLOW_ALL;
+  ext_scan_params.scan_duplicate = BLE_SCAN_DUPLICATE_DISABLE;  // Or DISABLE based on your preference
+  ext_scan_params.cfg_mask = ESP_BLE_GAP_EXT_SCAN_CFG_UNCODE_MASK | ESP_BLE_GAP_EXT_SCAN_CFG_CODE_MASK;
+
+  // 2. Configure 1M PHY (Standard)
+  ext_scan_params.uncoded_cfg.scan_type = this->scan_active_ ? BLE_SCAN_TYPE_ACTIVE : BLE_SCAN_TYPE_PASSIVE;
+  ext_scan_params.uncoded_cfg.scan_interval = this->scan_interval_;
+  ext_scan_params.uncoded_cfg.scan_window = this->scan_window_;
+
+  // 3. Configure Coded PHY (Long Range)
+  ext_scan_params.coded_cfg.scan_type = this->scan_active_ ? BLE_SCAN_TYPE_ACTIVE : BLE_SCAN_TYPE_PASSIVE;
+  ext_scan_params.coded_cfg.scan_interval = this->scan_interval_;
+  ext_scan_params.coded_cfg.scan_window = this->scan_window_;
+
+  // Timeout monitoring (Keep your existing logic)
   this->scan_start_time_ = App.get_loop_component_start_time();
   this->scan_timeout_ms_ = this->scan_duration_ * 2000;
   this->scan_timeout_state_ = ScanTimeoutState::MONITORING;
 
-  esp_err_t err = esp_ble_gap_set_scan_params(&this->scan_params_);
+  // 4. Set the parameters
+  esp_err_t err = esp_ble_gap_set_ext_scan_params(&ext_scan_params);
   if (err != ESP_OK) {
-    ESP_LOGE(TAG, "esp_ble_gap_set_scan_params failed: %d", err);
+    ESP_LOGE(TAG, "esp_ble_gap_set_ext_scan_params failed: %d", err);
     return;
   }
-  err = esp_ble_gap_start_scanning(this->scan_duration_);
+
+  // 5. Start scanning
+  // Note: duration 0 = scan continuously until stopped.
+  // For a timed scan, use (this->scan_duration_ / 10ms units) or keep it managed by your loop.
+  err = esp_ble_gap_start_ext_scan(0, 0);
   if (err != ESP_OK) {
-    ESP_LOGE(TAG, "esp_ble_gap_start_scanning failed: %d", err);
+    ESP_LOGE(TAG, "esp_ble_gap_start_ext_scan failed: %d", err);
     return;
   }
 }

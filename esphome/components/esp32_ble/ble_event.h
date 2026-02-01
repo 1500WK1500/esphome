@@ -288,6 +288,7 @@ class BLEEvent {
 
   // Initialize GAP event data
   void init_gap_data_(esp_gap_ble_cb_event_t e, esp_ble_gap_cb_param_t *p) {
+    static const char *const TAG = "esp32_ble.init_gap_data_";
     this->event_.gap.gap_event = e;
 
     if (p == nullptr) {
@@ -305,6 +306,65 @@ class BLEEvent {
         this->event_.gap.scan_result.search_evt = p->scan_rst.search_evt;
         memcpy(this->event_.gap.scan_result.ble_adv, p->scan_rst.ble_adv,
                ESP_BLE_ADV_DATA_LEN_MAX + ESP_BLE_SCAN_RSP_DATA_LEN_MAX);
+        break;
+
+      case ESP_GAP_BLE_EXT_ADV_REPORT_EVT:
+        if (p->ext_adv_report.params.secondly_phy == ESP_BLE_GAP_PHY_CODED) {
+          ESP_LOGD(TAG, "Extended Scan Result:");
+          ESP_LOGD(TAG, "  Addr: %02X:%02X:%02X:%02X:%02X:%02X (Type: %d)", p->ext_adv_report.params.addr[0],
+                   p->ext_adv_report.params.addr[1], p->ext_adv_report.params.addr[2], p->ext_adv_report.params.addr[3],
+                   p->ext_adv_report.params.addr[4], p->ext_adv_report.params.addr[5],
+                   p->ext_adv_report.params.addr_type);
+          ESP_LOGD(TAG, "  RSSI: %d dBm", p->ext_adv_report.params.rssi);
+          ESP_LOGD(TAG, "  PHY: Primary: %s, Secondary: %s",
+                   (p->ext_adv_report.params.primary_phy == ESP_BLE_GAP_PHY_1M) ? "1M" : "Coded",
+                   (p->ext_adv_report.params.secondly_phy == ESP_BLE_GAP_PHY_1M)      ? "1M"
+                   : (p->ext_adv_report.params.secondly_phy == ESP_BLE_GAP_PHY_2M)    ? "2M"
+                   : (p->ext_adv_report.params.secondly_phy == ESP_BLE_GAP_PHY_CODED) ? "Coded"
+                                                                                      : "None");
+          ESP_LOGD(TAG, "  SID: %d, TX Power: %d dBm", p->ext_adv_report.params.sid, p->ext_adv_report.params.tx_power);
+          ESP_LOGD(TAG, "  Data Length: %d", p->ext_adv_report.params.adv_data_len);
+
+          // Optional: Log the first 32 bytes of data hex
+          if (p->ext_adv_report.params.adv_data_len > 0) {
+            char hex_buf[32 * 3 + 1];  // 32 bytes * 3 chars + null
+            int len = std::min((int) p->ext_adv_report.params.adv_data_len, 32);
+            for (int i = 0; i < len; i++) {
+              sprintf(&hex_buf[i * 3], "%02X ", p->ext_adv_report.params.adv_data[i]);
+            }
+            ESP_LOGD(TAG, "  Data (first %d bytes): %s", len, hex_buf);
+          }
+        }
+
+        // 1. Copy the Bluetooth Device Address (BDA)
+        memcpy(this->event_.gap.scan_result.bda, p->ext_adv_report.params.addr, sizeof(esp_bd_addr_t));
+
+        // 2. Map Extended fields to your internal structure
+        this->event_.gap.scan_result.ble_addr_type = p->ext_adv_report.params.addr_type;
+        this->event_.gap.scan_result.rssi = p->ext_adv_report.params.rssi;
+
+        // 3. Handle Data Length
+        // Extended advertising doesn't separate scan_rsp_len in the same way;
+        // the data is usually unified in the report.
+        this->event_.gap.scan_result.adv_data_len = p->ext_adv_report.params.adv_data_len;
+        if (this->event_.gap.scan_result.adv_data_len > (ESP_BLE_ADV_DATA_LEN_MAX + ESP_BLE_SCAN_RSP_DATA_LEN_MAX)) {
+          this->event_.gap.scan_result.adv_data_len = (ESP_BLE_ADV_DATA_LEN_MAX + ESP_BLE_SCAN_RSP_DATA_LEN_MAX);
+        }
+
+        this->event_.gap.scan_result.scan_rsp_len = 0;  // Usually 0 in ext_adv_report
+
+        // 4. Copy the Advertising Data
+        // IMPORTANT: Ensure your destination buffer can handle up to 1650 bytes
+        // if you are expecting full Extended Advertising payloads!
+        if (p->ext_adv_report.params.adv_data_len > 0 && p->ext_adv_report.params.adv_data != nullptr) {
+          memcpy(this->event_.gap.scan_result.ble_adv, p->ext_adv_report.params.adv_data,
+                 this->event_.gap.scan_result.adv_data_len);
+        }
+
+        // 5. Additional Extended Metadata (Optional but recommended)
+        // You may want to store these to know if the device is on Long Range (Coded PHY)
+        // this->event_.gap.scan_result.primary_phy = p->ext_adv_report.params.primary_phy;
+        // this->event_.gap.scan_result.second_phy = p->ext_adv_report.params.second_phy;
         break;
 
       case ESP_GAP_BLE_SCAN_PARAM_SET_COMPLETE_EVT:
